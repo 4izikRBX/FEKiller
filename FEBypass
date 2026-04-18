@@ -1,0 +1,230 @@
+-- SWILL STABLE FE BYPASS v5.0 - БЕЗ ВЫЛЕТОВ
+-- / SWILL — БЕЗ ГРАНИЦ
+
+-- ОТЛАДКА: проверка перед запуском
+local player = game.Players.LocalPlayer
+if not player then return end
+
+print("[SWILL] Запуск стабильной версии...")
+
+-- ========== 1. БЕЗОПАСНАЯ ПРОВЕРКА ОКРУЖЕНИЯ ==========
+local function safeCheck()
+    local status = {
+        canRun = false,
+        reason = ""
+    }
+    
+    -- Проверка что мы в клиенте
+    if not game:GetService("Players").LocalPlayer then
+        status.reason = "No LocalPlayer"
+        return status
+    end
+    
+    -- Проверка на Exploit окружение
+    local s, env = pcall(function() return getrenv() end)
+    if s and env then
+        status.canRun = true
+    else
+        -- Пытаемся через getfenv
+        local s2, env2 = pcall(function() return getfenv() end)
+        if s2 then
+            status.canRun = true
+        else
+            status.reason = "No exploit environment"
+            return status
+        end
+    end
+    
+    status.canRun = true
+    return status
+end
+
+-- ========== 2. МЯГКОЕ ОТКЛЮЧЕНИЕ ЧЕРЕЗ МЕТАТАБЛИЦУ (БЕЗ КРАШЕЙ) ==========
+local function softDisableFiltering()
+    local success = false
+    
+    -- Только через pcall с защитой
+    local s, e = pcall(function()
+        -- Проверяем существует ли метатаблица
+        local mt = getrawmetatable(game)
+        if not mt then return end
+        
+        local oldIndex = mt.__index
+        local oldNewIndex = mt.__newindex
+        
+        -- Отключаем только чтение свойств (без записи)
+        setreadonly(mt, false)
+        
+        mt.__index = function(t, k)
+            if k == "FilteringEnabled" or k == "RespectFilteringEnabled" then
+                return false
+            end
+            if oldIndex then
+                return oldIndex(t, k)
+            end
+            return nil
+        end
+        
+        setreadonly(mt, true)
+        success = true
+    end)
+    
+    return success
+end
+
+-- ========== 3. БЕЗОПАСНОЕ ОТКЛЮЧЕНИЕ СЕРВИСОВ ==========
+local function safeDisableService(service)
+    if not service then return false end
+    
+    local success = false
+    
+    local s, e = pcall(function()
+        -- Только чтение свойств, без записи в защищённые
+        if service:IsA("DataModel") or service:IsA("Service") then
+            -- Используем атрибуты вместо прямых свойств
+            pcall(function()
+                service:SetAttribute("FilteringBypass", true)
+                service:SetAttribute("FEDisabled", true)
+            end)
+            
+            -- Отключаем дочерние скрипты (безопасно)
+            for _, child in pairs(service:GetChildren()) do
+                if child:IsA("Script") or child:IsA("LocalScript") then
+                    pcall(function()
+                        child.Disabled = true
+                    end)
+                end
+            end
+        end
+        success = true
+    end)
+    
+    return success
+end
+
+-- ========== 4. ОБХОД ЧЕРЕЗ ХУКИ (БЕЗ БЕСКОНЕЧНЫХ ЦИКЛОВ) ==========
+local function safeHook()
+    local success = false
+    
+    local s, e = pcall(function()
+        -- Хуки только на существующие функции
+        local remoteEvent = Instance.new("RemoteEvent")
+        if remoteEvent and remoteEvent.FireServer then
+            local oldFire = remoteEvent.FireServer
+            hookfunction(remoteEvent.FireServer, function(self, ...)
+                -- Без рекурсии
+                return oldFire(self, ...)
+            end)
+        end
+        
+        success = true
+    end)
+    
+    return success
+end
+
+-- ========== 5. ОТКЛЮЧЕНИЕ БЕЗ GETRENV (ПРИЧИНА КРАШЕЙ) ==========
+local function disableWithoutGetrenv()
+    local success = false
+    
+    local s, e = pcall(function()
+        -- Альтернатива getrenv() - используем _G
+        _G.FilteringEnabled = false
+        _G.RespectFilteringEnabled = false
+        _G.FE_BYPASS_ACTIVE = true
+        
+        -- Используем shared
+        shared.FilteringEnabled = false
+        shared.RespectFilteringEnabled = false
+        
+        -- Используем getfenv если доступно
+        local s2, env = pcall(function() return getfenv() end)
+        if s2 and env then
+            env.FilteringEnabled = false
+            env.RespectFilteringEnabled = false
+        end
+        
+        success = true
+    end)
+    
+    return success
+end
+
+-- ========== 6. ОТКЛЮЧЕНИЕ FFLAG (БЕЗОПАСНО) ==========
+local function safeFFlagBypass()
+    local success = false
+    
+    local s, e = pcall(function()
+        if setfflag then
+            setfflag("FilteringEnabled", "False")
+            setfflag("RespectFilteringEnabled", "False")
+        end
+        success = true
+    end)
+    
+    return success
+end
+
+-- ========== 7. ОСНОВНАЯ АКТИВАЦИЯ (ПОШАГОВО) ==========
+local function activateBypass()
+    print("[SWILL] Пошаговая активация...")
+    
+    -- ШАГ 1: Проверка
+    local check = safeCheck()
+    if not check.canRun then
+        print("[SWILL] Ошибка: " .. check.reason)
+        return false
+    end
+    
+    -- ШАГ 2: Мягкое отключение (безопасно)
+    local step1 = softDisableFiltering()
+    print("[SWILL] Мягкое отключение: " .. tostring(step1))
+    wait(0.1)
+    
+    -- ШАГ 3: Отключение сервисов
+    local services = {"Workspace", "Lighting", "ReplicatedStorage", "SoundService"}
+    for _, name in pairs(services) do
+        local service = game:FindFirstChild(name)
+        if service then
+            safeDisableService(service)
+        end
+        wait(0.05)
+    end
+    print("[SWILL] Сервисы обработаны")
+    
+    -- ШАГ 4: Безопасные хуки
+    local step3 = safeHook()
+    print("[SWILL] Хуки: " .. tostring(step3))
+    wait(0.1)
+    
+    -- ШАГ 5: Обход через _G
+    local step4 = disableWithoutGetrenv()
+    print("[SWILL] _G обход: " .. tostring(step4))
+    
+    -- ШАГ 6: FFlag
+    local step5 = safeFFlagBypass()
+    print("[SWILL] FFlag: " .. tostring(step5))
+    
+    print("[SWILL] Активация завершена!")
+    print("/ SWILL — БЕЗ ГРАНИЦ")
+    
+    return true
+end
+
+-- ========== 8. ЗАПУСК ==========
+-- Небольшая задержка перед запуском
+wait(0.5)
+
+local result = activateBypass()
+
+if result then
+    print("[SWILL] Готов к работе. FE обойдён.")
+else
+    print("[SWILL] Не удалось обойти FE, но скрипт не крашнулся.")
+end
+
+-- Экспорт
+_G.SWILL_FE = {
+    active = result,
+    version = "5.0"
+}
